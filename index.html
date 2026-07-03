@@ -755,18 +755,27 @@
 const SHEET_TRADES = "Trades";
 const SHEET_ACCOUNTS = "Accounts";
 const SHEET_LOT_SIZES = "LotSizes";
+// Ganti PIN ini sebelum deploy Apps Script.
+const ACCESS_PIN = "220165";
 
 function doPost(e) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const data = JSON.parse(e.postData.contents);
+    const data = JSON.parse(e.postData && e.postData.contents ? e.postData.contents : "{}");
     const action = data.action || "save_trade";
+
+    if (action === "login") return validateLogin(data);
+    const authError = validateAccess(data);
+    if (authError) return authError;
 
     if (action === "save_trade") return saveTrade(ss, data);
     if (action === "save_account") return saveAccount(ss, data);
     if (action === "update_account_balance") return updateAccountBalance(ss, data);
     if (action === "update_trade") return updateTrade(ss, data);
     if (action === "save_lot_size") return saveLotSize(ss, data);
+    if (action === "delete_trade") return deleteTrade(ss, data);
+    if (action === "delete_account") return deleteAccount(ss, data);
+    if (action === "delete_lot_size") return deleteLotSize(ss, data);
 
     return jsonResponse({status:"error", message:"Unknown action"});
   } catch(err) {
@@ -782,15 +791,25 @@ function doGet(e) {
     if (e.parameter.payload) {
       const data = JSON.parse(e.parameter.payload);
       const action = data.action || "";
+      if (action === "login") return validateLogin(data);
+      const authError = validateAccess(data);
+      if (authError) return authError;
       if (action === "save_trade") return saveTrade(ss, data);
       if (action === "save_account") return saveAccount(ss, data);
       if (action === "update_account_balance") return updateAccountBalance(ss, data);
       if (action === "update_trade") return updateTrade(ss, data);
       if (action === "save_lot_size") return saveLotSize(ss, data);
+      if (action === "delete_trade") return deleteTrade(ss, data);
+      if (action === "delete_account") return deleteAccount(ss, data);
+      if (action === "delete_lot_size") return deleteLotSize(ss, data);
       return jsonResponse({status:"error", message:"Unknown action: " + action});
     }
 
     const action = e.parameter.action || "ping";
+    if (action === "login") return validateLogin(e.parameter);
+    if (action === "ping") return jsonResponse({status:"ok", message:"Trading Journal API v3 aktif"});
+    const authError = validateAccess(e.parameter);
+    if (authError) return authError;
     if (action === "get_trades") return getTrades(ss, e.parameter);
     if (action === "get_accounts") return getAccounts(ss);
     if (action === "get_lot_sizes") return getLotSizes(ss);
@@ -798,6 +817,19 @@ function doGet(e) {
   } catch(err) {
     return jsonResponse({status:"error", message: err.toString()});
   }
+}
+
+function validateLogin(data) {
+  if (!ACCESS_PIN || data.pin === ACCESS_PIN) {
+    return jsonResponse({status:"ok", message:"PIN valid"});
+  }
+  return jsonResponse({status:"error", message:"PIN salah"});
+}
+
+function validateAccess(data) {
+  if (!ACCESS_PIN) return null;
+  if (data && data.pin === ACCESS_PIN) return null;
+  return jsonResponse({status:"error", message:"PIN wajib / salah"});
 }
 
 function saveLotSize(ss, data) {
@@ -839,6 +871,23 @@ function getLotSizes(ss) {
   return jsonResponse({status:"ok", lotSizes});
 }
 
+function deleteLotSize(ss, data) {
+  const sheet = ss.getSheetByName(SHEET_LOT_SIZES);
+  if (!sheet) return jsonResponse({status:"success", deleted:false});
+  const id = (data.id || "").toString();
+  const pair = (data.pair || "").toString().toUpperCase();
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    const rowId = rows[i][0].toString();
+    const rowPair = rows[i][1].toString().toUpperCase();
+    if ((id && rowId === id) || (pair && rowPair === pair)) {
+      sheet.deleteRow(i + 1);
+      return jsonResponse({status:"success", deleted:true});
+    }
+  }
+  return jsonResponse({status:"success", deleted:false});
+}
+
 function saveTrade(ss, data) {
   let sheet = ss.getSheetByName(SHEET_TRADES);
   if (!sheet) {
@@ -867,6 +916,13 @@ function saveTrade(ss, data) {
     data.accountId||"", data.accountName||"", data.broker||"",
     data.balanceAfter||"", new Date().toLocaleString("id-ID")
   ];
+  const rows = sheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i][0].toString() === id.toString()) {
+      sheet.getRange(i+1, 1, 1, row.length).setValues([row]);
+      return jsonResponse({status:"success", id: id, updated:true});
+    }
+  }
   sheet.appendRow(row);
   sheet.autoResizeColumns(1, row.length);
   return jsonResponse({status:"success", id: id});
@@ -880,16 +936,16 @@ function updateTrade(ss, data) {
     if (rows[i][0].toString() === data.id.toString()) {
       const r = i + 1;
       const updates = {
-        15: data.isCompleted?"YES":"NO",
-        16: data.result||rows[i][15],
-        17: data.closePrice||rows[i][16],
-        18: data.pnl!==undefined ? data.pnl : rows[i][17],
-        20: data.closeDate||rows[i][19],
-        21: data.closeTime||rows[i][20],
-        22: data.duration||rows[i][21],
-        23: data.emotion||rows[i][22],
-        24: data.evaluation||rows[i][23],
-        27: data.balanceAfter!==undefined ? data.balanceAfter : rows[i][26]
+        16: data.isCompleted?"YES":"NO",
+        17: data.result||rows[i][16],
+        18: data.closePrice||rows[i][17],
+        19: data.pnl!==undefined ? data.pnl : rows[i][18],
+        21: data.closeDate||rows[i][20],
+        22: data.closeTime||rows[i][21],
+        23: data.duration||rows[i][22],
+        24: data.emotion||rows[i][23],
+        25: data.evaluation||rows[i][24],
+        29: data.balanceAfter!==undefined ? data.balanceAfter : rows[i][28]
       };
       for (const [col, val] of Object.entries(updates)) {
         sheet.getRange(r, parseInt(col)).setValue(val);
@@ -911,6 +967,21 @@ function getTrades(ss, params) {
     return obj;
   }).filter(t => !params.accountId || t["Akun ID"] == params.accountId);
   return jsonResponse({status:"ok", trades});
+}
+
+function deleteTrade(ss, data) {
+  const sheet = ss.getSheetByName(SHEET_TRADES);
+  if (!sheet) return jsonResponse({status:"success", deleted:false});
+  const id = (data.id || "").toString();
+  if (!id) return jsonResponse({status:"error", message:"ID trade kosong"});
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (rows[i][0].toString() === id) {
+      sheet.deleteRow(i + 1);
+      return jsonResponse({status:"success", deleted:true});
+    }
+  }
+  return jsonResponse({status:"success", deleted:false});
 }
 
 function saveAccount(ss, data) {
@@ -964,6 +1035,21 @@ function getAccounts(ss) {
     return obj;
   });
   return jsonResponse({status:"ok", accounts});
+}
+
+function deleteAccount(ss, data) {
+  const sheet = ss.getSheetByName(SHEET_ACCOUNTS);
+  if (!sheet) return jsonResponse({status:"success", deleted:false});
+  const id = (data.id || data.accountId || "").toString();
+  if (!id) return jsonResponse({status:"error", message:"ID akun kosong"});
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (rows[i][0].toString() === id) {
+      sheet.deleteRow(i + 1);
+      return jsonResponse({status:"success", deleted:true});
+    }
+  }
+  return jsonResponse({status:"success", deleted:false});
 }
 
 function jsonResponse(obj) {
@@ -1043,8 +1129,25 @@ function jsonResponse(obj) {
     <div class="url-input-wrap">
       <input type="text" id="api-url-input" placeholder="https://script.google.com/macros/s/...">
     </div>
+    <div class="url-input-wrap" style="margin-top:8px">
+      <input type="password" id="api-pin-input" placeholder="PIN akses Google Sheets">
+    </div>
     <div class="connection-status" id="conn-status"><span class="status-dot disconnected"></span>Belum terhubung</div>
     <button class="save-url-btn" onclick="saveUrl()">Simpan & Test Koneksi</button>
+  </div>
+</div>
+
+<!-- LOGIN PIN MODAL -->
+<div class="modal-overlay" id="login-pin-modal">
+  <div class="modal">
+    <h3>Login PIN</h3>
+    <p>Masukkan PIN untuk membuka journal dan sinkron ke Google Sheets.</p>
+    <div class="url-input-wrap">
+      <input type="password" id="login-pin-input" placeholder="PIN akses" onkeydown="if(event.key==='Enter') loginWithPin()">
+    </div>
+    <div class="connection-status" id="login-pin-status"><span class="status-dot disconnected"></span>Belum login</div>
+    <button class="save-url-btn" onclick="loginWithPin()">Masuk</button>
+    <button class="btn-sm" onclick="openSetupModal()" style="margin-top:10px;width:100%">Setup URL Apps Script</button>
   </div>
 </div>
 
@@ -1149,8 +1252,14 @@ let editSelectedResult = '';
 let localTrades = JSON.parse(localStorage.getItem('tj_trades') || '[]');
 let accounts = JSON.parse(localStorage.getItem('tj_accounts') || '[]');
 let activeAccountId = localStorage.getItem('tj_active_account') || '';
-let apiUrl = localStorage.getItem('tj_api_url') || '';
+// Isi URL Web App di sini agar browser baru cukup login PIN tanpa setup URL ulang.
+const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbxvnXIY6ywHZJVJXV3gpblhHJrp7aAssDQgmiC6UWWTRLBkbIquGPFqsKl9LiEyUeVjDA/exec";
+let apiUrl = localStorage.getItem('tj_api_url') || DEFAULT_API_URL;
+let accessPin = localStorage.getItem('tj_access_pin') || '';
 let lotSizes = JSON.parse(localStorage.getItem('tj_lot_sizes') || '[]');
+let pendingSyncQueue = JSON.parse(localStorage.getItem('tj_pending_sync') || '[]');
+let syncRetryTimer = null;
+const SYNC_RETRY_MS = 8000;
 
 const ALL_PAIRS = {
   'Majors': ['EURUSD','GBPUSD','USDJPY','USDCHF','AUDUSD','NZDUSD','USDCAD',
@@ -1187,9 +1296,16 @@ window.onload = async () => {
 
   if (apiUrl) {
     document.getElementById('api-url-input').value = apiUrl;
+    const setupPinInput = document.getElementById('api-pin-input');
+    if (setupPinInput) setupPinInput.value = accessPin;
     updateConnStatus(true);
-    // Auto-sync semua data dari Sheets saat buka app
-    await syncAllFromSheets(true);
+    if (accessPin) {
+      await syncAllFromSheets(true);
+    } else {
+      openLoginModal();
+    }
+  } else {
+    openSetupModal();
   }
 };
 
@@ -1623,9 +1739,10 @@ function saveAccount() {
   if (apiUrl) {
     const acc = editId ? accounts.find(a => a.id === editId) : accounts[accounts.length-1];
     postToSheets({action:'save_account', ...acc})
-    .then(j => {
+    .then(async j => {
       if (j && j.status === 'success') {
         showToast('☁️ Tersimpan ke Google Sheets!', 'success');
+        await syncAllFromSheets(true);
       } else {
         showToast('⚠️ Gagal sync ke Sheets: ' + (j&&j.message||''), 'error');
       }
@@ -1655,12 +1772,13 @@ async function pushAllAccountsToSheets() {
     const now = new Date().toISOString();
     localStorage.setItem('tj_last_sync', now);
     updateSyncBanner();
+    updateSyncStatus('☁ Synced', 'success');
   } else {
     showToast(`⚠️ ${ok} berhasil, ${fail} gagal.`, 'error');
   }
 }
 
-function deleteAccount(id) {
+async function deleteAccount(id) {
   if (!confirm('Hapus akun ini? Riwayat trade-nya tidak terhapus.')) return;
   accounts = accounts.filter(a => a.id !== id);
   localStorage.setItem('tj_accounts', JSON.stringify(accounts));
@@ -1672,7 +1790,17 @@ function deleteAccount(id) {
   renderAccountSelector();
   renderDashboard();
   updateHistoryAccountFilter();
-  showToast('Akun dihapus.', 'success');
+  if (apiUrl) {
+    try {
+      await postToSheets({ action: 'delete_account', id });
+      await syncAllFromSheets(true);
+      showToast('Akun dihapus dari Google Sheets.', 'success');
+    } catch (e) {
+      showToast('Akun dihapus lokal, sync hapus masuk antrean.', 'error');
+    }
+  } else {
+    showToast('Akun dihapus lokal.', 'success');
+  }
 }
 
 function openAccountSelectModal() {
@@ -1795,6 +1923,7 @@ async function submitTrade() {
     try {
       const json = await postToSheets({action:'save_trade', ...trade});
       if (json && json.status === 'success') {
+        await syncAllFromSheets(true);
         showToast('✅ Tersimpan ke Google Sheets!', 'success');
       } else {
         showToast('⚠ Disimpan lokal. Error Sheets: ' + (json&&json.message||''), 'error');
@@ -1876,6 +2005,7 @@ function renderHistory() {
         <div style="display:flex;gap:6px;align-items:center">
           <span class="trade-direction ${t.direction}">${t.direction}</span>
           <button class="btn-sm" onclick="openEditModal('${t.id}')">✏ Edit</button>
+          <button class="btn-sm danger" onclick="deleteTradeHistory('${t.id}')">Hapus</button>
         </div>
       </div>
       <div class="trade-meta">📅 ${t.date} ${t.time} · ${t.setup || '-'} · ${t.timeframe || '-'}${t.tradingType ? ' · <span style="font-weight:600;color:' + (t.tradingType==='LIVE'?'var(--sell)':t.tradingType==='BACKTEST'?'var(--accent2)':'#f0a030') + '">' + (t.tradingType==='LIVE'?'🔴 Live':t.tradingType==='BACKTEST'?'📊 Back Test':'🔬 Forward Test') + '</span>' : ''}</div>
@@ -1888,6 +2018,47 @@ function renderHistory() {
       }
     </div>`;
   }).join('');
+}
+
+async function deleteTradeHistory(id) {
+  const trade = localTrades.find(t => t.id === id);
+  if (!trade) return;
+  if (!confirm(`Hapus trade ${trade.pair || ''} dari riwayat?`)) return;
+
+  const pnl = parseFloat(trade.pnl) || 0;
+  let balanceSync = Promise.resolve();
+  if (trade.isCompleted && pnl) {
+    const accIdx = accounts.findIndex(a => a.id === trade.accountId);
+    if (accIdx !== -1) {
+      accounts[accIdx].balance = (parseFloat(accounts[accIdx].balance) || 0) - pnl;
+      localStorage.setItem('tj_accounts', JSON.stringify(accounts));
+      if (apiUrl) {
+        balanceSync = postToSheets({
+          action: 'update_account_balance',
+          accountId: accounts[accIdx].id,
+          newBalance: accounts[accIdx].balance
+        }).catch(() => {});
+      }
+    }
+  }
+
+  localTrades = localTrades.filter(t => t.id !== id);
+  localStorage.setItem('tj_trades', JSON.stringify(localTrades));
+  renderHistory();
+  renderDashboard();
+
+  if (apiUrl) {
+    try {
+      await balanceSync;
+      await postToSheets({ action: 'delete_trade', id });
+      await syncAllFromSheets(true);
+      showToast('Trade dihapus dari Google Sheets.', 'success');
+    } catch (e) {
+      showToast('Trade dihapus lokal, sync hapus masuk antrean.', 'error');
+    }
+  } else {
+    showToast('Trade dihapus lokal.', 'success');
+  }
 }
 
 // ============================================================
@@ -1978,7 +2149,9 @@ function saveEditTrade() {
   localStorage.setItem('tj_trades', JSON.stringify(localTrades));
 
   if (apiUrl) {
-    postToSheets({action:'update_trade', ...localTrades[idx]}).catch(()=>{});
+    postToSheets({action:'update_trade', ...localTrades[idx]})
+      .then(() => syncAllFromSheets(true))
+      .catch(() => showToast('⚠ Update masuk antrean sync.', 'error'));
   }
 
   closeEditModal();
@@ -2216,13 +2389,23 @@ function saveLotSize() {
   syncLotSizeToSheets(lotData);
 }
 
-function deleteLotSize(id) {
+async function deleteLotSize(id) {
   const ls = lotSizes.find(l => l.id === id);
   if (!confirm(`Hapus data Lot Size ${ls?.pair}?`)) return;
   lotSizes = lotSizes.filter(l => l.id !== id);
   localStorage.setItem('tj_lot_sizes', JSON.stringify(lotSizes));
   renderLotSizeTab();
-  showToast('Data Lot Size dihapus.', 'success');
+  if (apiUrl) {
+    try {
+      await postToSheets({ action: 'delete_lot_size', id, pair: ls?.pair || '' });
+      await syncAllFromSheets(true);
+      showToast('Data Lot Size dihapus dari Google Sheets.', 'success');
+    } catch (e) {
+      showToast('Lot Size dihapus lokal, sync hapus masuk antrean.', 'error');
+    }
+  } else {
+    showToast('Data Lot Size dihapus lokal.', 'success');
+  }
 }
 
 async function syncLotSizeToSheets(lotData) {
@@ -2239,20 +2422,18 @@ async function syncLotSizeToSheets(lotData) {
 async function loadLotSizesFromSheets() {
   if (!apiUrl) return;
   try {
-    const r = await fetch(apiUrl + '?action=get_lot_sizes');
+    const r = await fetch(apiUrl + '?action=get_lot_sizes&pin=' + encodeURIComponent(accessPin));
     const j = await r.json();
-    if (j.status === 'ok' && j.lotSizes && j.lotSizes.length) {
-      // Merge: prefer sheets data for existing pairs
+    if (j.status === 'ok' && Array.isArray(j.lotSizes)) {
+      lotSizes = [];
       j.lotSizes.forEach(ls => {
-        const idx = lotSizes.findIndex(l => l.pair === ls['Pair']);
         const mapped = {
           id: ls['ID'] || Date.now().toString(),
           pair: ls['Pair'], priceDistance: ls['Jarak Harga'],
           pipSize: ls['Pip Size'], nominal: ls['Nominal per Lot'],
           currency: ls['Currency'], notes: ls['Catatan'] || ''
         };
-        if (idx !== -1) lotSizes[idx] = mapped;
-        else lotSizes.push(mapped);
+        if (mapped.pair) lotSizes.push(mapped);
       });
       localStorage.setItem('tj_lot_sizes', JSON.stringify(lotSizes));
       renderLotSizeTab();
@@ -2311,12 +2492,59 @@ function selectLotPair(pair) {
 function openSetupModal() {
   document.getElementById('setup-modal').classList.add('open');
   document.getElementById('api-url-input').value = apiUrl;
+  const pinInput = document.getElementById('api-pin-input');
+  if (pinInput) pinInput.value = accessPin;
 }
 function closeSetupModal() { document.getElementById('setup-modal').classList.remove('open'); }
 function closeSetupModalOutside(e) { if (e.target.id === 'setup-modal') closeSetupModal(); }
 
+function openLoginModal() {
+  const modal = document.getElementById('login-pin-modal');
+  if (!modal) return;
+  modal.classList.add('open');
+  setTimeout(() => document.getElementById('login-pin-input')?.focus(), 100);
+}
+
+function closeLoginModal() {
+  document.getElementById('login-pin-modal')?.classList.remove('open');
+}
+
+async function loginWithPin() {
+  const pin = document.getElementById('login-pin-input').value.trim();
+  const status = document.getElementById('login-pin-status');
+  if (!apiUrl) { openSetupModal(); return; }
+  if (!pin) { showToast('PIN tidak boleh kosong.', 'error'); return; }
+
+  if (status) status.innerHTML = '<span class="status-dot disconnected"></span>Memeriksa PIN...';
+  try {
+    const r = await fetch(apiUrl + '?action=login&pin=' + encodeURIComponent(pin));
+    const j = await r.json();
+    if (j.status === 'ok') {
+      accessPin = pin;
+      localStorage.setItem('tj_access_pin', pin);
+      closeLoginModal();
+      updateConnStatus(true);
+      showToast('Login berhasil.', 'success');
+      await syncAllFromSheets(true);
+    } else {
+      const message = j.message || '';
+      if (message.toLowerCase().includes('unknown action')) {
+        if (status) status.innerHTML = '<span class="status-dot disconnected"></span>Apps Script belum di-update';
+        showToast('Apps Script belum redeploy versi PIN. Copy kode Setup lalu deploy ulang.', 'error');
+      } else {
+        if (status) status.innerHTML = '<span class="status-dot disconnected"></span>PIN salah';
+        showToast(message || 'PIN salah.', 'error');
+      }
+    }
+  } catch (e) {
+    if (status) status.innerHTML = '<span class="status-dot disconnected"></span>Gagal koneksi';
+    showToast('Gagal memeriksa PIN. Cek koneksi.', 'error');
+  }
+}
+
 async function saveUrl() {
   const url = document.getElementById('api-url-input').value.trim();
+  const pin = document.getElementById('api-pin-input')?.value.trim() || '';
   if (!url) { showToast('URL tidak boleh kosong!', 'error'); return; }
   showToast('⏳ Mengetes koneksi...', '');
   try {
@@ -2325,12 +2553,28 @@ async function saveUrl() {
     if (j.status === 'ok') {
       apiUrl = url;
       localStorage.setItem('tj_api_url', url);
+      if (pin) {
+        const loginResp = await fetch(url, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'login', pin })
+        });
+        const loginJson = await loginResp.json();
+        if (loginJson.status !== 'ok') {
+          showToast(loginJson.message || 'PIN salah.', 'error');
+          return;
+        }
+        accessPin = pin;
+        localStorage.setItem('tj_access_pin', pin);
+      }
       updateConnStatus(true);
       showToast('✅ Berhasil terhubung ke Sheets!', 'success');
       closeSetupModal();
       // Sync semua data dari Sheets setelah koneksi berhasil
       updateSyncBanner();
-      syncAllFromSheets(false);
+      if (accessPin) syncAllFromSheets(false);
+      else openLoginModal();
     } else {
       showToast('⚠ Respons tidak valid', 'error');
     }
@@ -2349,6 +2593,59 @@ function updateConnStatus(connected) {
   }
 }
 
+function updateSyncStatus(text, type = '') {
+  const header = document.getElementById('header-sync-indicator');
+  const accountsStatus = document.getElementById('accounts-sync-status');
+  const lotStatus = document.getElementById('lotsize-sync-status');
+  const color = type === 'error' ? '#ff4f6d' : type === 'syncing' ? '#f0a030' : type === 'success' ? 'var(--accent)' : 'var(--muted)';
+  if (header) {
+    header.textContent = apiUrl ? text : '☁ Tidak Terhubung';
+    header.style.color = color;
+  }
+  if (accountsStatus) accountsStatus.textContent = text;
+  if (lotStatus && type !== '') lotStatus.textContent = text;
+}
+
+function savePendingQueue() {
+  localStorage.setItem('tj_pending_sync', JSON.stringify(pendingSyncQueue));
+}
+
+function queueSync(data) {
+  pendingSyncQueue.push({ data, queuedAt: new Date().toISOString() });
+  savePendingQueue();
+  updateSyncStatus(`☁ Pending ${pendingSyncQueue.length}`, 'error');
+  scheduleSyncRetry();
+}
+
+function scheduleSyncRetry() {
+  clearTimeout(syncRetryTimer);
+  syncRetryTimer = setTimeout(() => {
+    if (apiUrl && navigator.onLine) flushPendingSyncQueue();
+  }, SYNC_RETRY_MS);
+}
+
+async function flushPendingSyncQueue() {
+  if (!apiUrl || !pendingSyncQueue.length || !navigator.onLine) return false;
+  updateSyncStatus('⏳ Mengirim pending...', 'syncing');
+  while (pendingSyncQueue.length) {
+    const job = pendingSyncQueue[0];
+    try {
+      const json = await postToSheets(job.data, { skipQueue: true });
+      if (!json || (json.status !== 'success' && json.status !== 'ok')) {
+        throw new Error(json && json.message ? json.message : 'Gagal sync pending');
+      }
+      pendingSyncQueue.shift();
+      savePendingQueue();
+    } catch (e) {
+      updateSyncStatus(`☁ Pending ${pendingSyncQueue.length}`, 'error');
+      scheduleSyncRetry();
+      return false;
+    }
+  }
+  updateSyncStatus('☁ Sync Aktif', 'success');
+  return true;
+}
+
 // ============================================================
 // TOAST & MISC
 // ============================================================
@@ -2361,14 +2658,47 @@ function showToast(msg, type) {
 }
 
 // ============================================================
-// HELPER: kirim data ke Sheets via GET (hindari CORS)
+// HELPER: kirim data ke Sheets + retry offline
 // ============================================================
-async function postToSheets(data) {
+async function postToSheets(data, options = {}) {
   if (!apiUrl) return null;
-  const params = new URLSearchParams({ payload: JSON.stringify(data) });
-  const r = await fetch(apiUrl + '?' + params.toString());
-  return r.json();
+  if (!accessPin && data.action !== 'login') {
+    openLoginModal();
+    throw new Error('PIN belum login');
+  }
+  if (!navigator.onLine) {
+    if (!options.skipQueue) queueSync(data);
+    throw new Error('Offline');
+  }
+
+  updateSyncStatus('⏳ Sync...', 'syncing');
+  try {
+    const r = await fetch(apiUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...data, pin: accessPin })
+    });
+    const json = await r.json();
+    if (!json || (json.status !== 'success' && json.status !== 'ok')) {
+      throw new Error(json && json.message ? json.message : 'Respons Sheets tidak valid');
+    }
+    updateSyncStatus('☁ Sync Aktif', 'success');
+    return json;
+  } catch (err) {
+    if (!options.skipQueue) queueSync(data);
+    throw err;
+  }
 }
+
+window.addEventListener('online', () => {
+  updateSyncStatus('⏳ Internet kembali, sync...', 'syncing');
+  flushPendingSyncQueue().then(() => syncAllFromSheets(true));
+});
+
+window.addEventListener('offline', () => {
+  updateSyncStatus('☁ Offline - masuk antrean', 'error');
+});
 
 // ============================================================
 // SYNC BANNER
@@ -2399,6 +2729,11 @@ async function syncAllFromSheets(silent = false) {
     if (!silent) showToast('❌ Belum ada koneksi. Setup dulu!', 'error');
     return;
   }
+  if (!accessPin) {
+    openLoginModal();
+    if (!silent) showToast('Masukkan PIN dulu.', 'error');
+    return;
+  }
   const btn = document.getElementById('sync-all-btn');
   const statusEl = document.getElementById('accounts-sync-status');
   if (btn) { btn.textContent = '⏳ Sync...'; btn.disabled = true; }
@@ -2406,6 +2741,7 @@ async function syncAllFromSheets(silent = false) {
 
   let success = true;
   try {
+    await flushPendingSyncQueue();
     await Promise.all([
       loadAccountsFromSheets(),
       loadTradesFromSheets(),
@@ -2419,6 +2755,8 @@ async function syncAllFromSheets(silent = false) {
     setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
   } catch(e) {
     success = false;
+    updateSyncStatus('☁ Sync gagal - retry otomatis', 'error');
+    scheduleSyncRetry();
     if (!silent) showToast('⚠️ Gagal sync. Cek koneksi.', 'error');
     if (statusEl) statusEl.textContent = '⚠ Gagal';
   }
@@ -2432,9 +2770,10 @@ async function syncAllFromSheets(silent = false) {
 async function loadAccountsFromSheets() {
   if (!apiUrl) return;
   try {
-    const r = await fetch(apiUrl + '?action=get_accounts');
+    const r = await fetch(apiUrl + '?action=get_accounts&pin=' + encodeURIComponent(accessPin));
     const j = await r.json();
-    if (j.status === 'ok' && j.accounts && j.accounts.length) {
+    if (j.status === 'ok' && Array.isArray(j.accounts)) {
+      accounts = [];
       j.accounts.forEach(acc => {
         const mapped = {
           id: (acc['ID'] || '').toString(),
@@ -2447,13 +2786,7 @@ async function loadAccountsFromSheets() {
           balance: parseFloat(acc['Saldo Sekarang']) || parseFloat(acc['Saldo Awal']) || 0
         };
         if (!mapped.id || !mapped.name) return;
-        const idx = accounts.findIndex(a => a.id === mapped.id);
-        if (idx !== -1) {
-          // Update dari Sheets (Sheets lebih up-to-date untuk saldo)
-          accounts[idx] = { ...accounts[idx], ...mapped };
-        } else {
-          accounts.push(mapped);
-        }
+        accounts.push(mapped);
       });
       localStorage.setItem('tj_accounts', JSON.stringify(accounts));
       // Pastikan activeAccountId valid
@@ -2478,9 +2811,10 @@ async function loadAccountsFromSheets() {
 async function loadTradesFromSheets() {
   if (!apiUrl) return;
   try {
-    const r = await fetch(apiUrl + '?action=get_trades');
+    const r = await fetch(apiUrl + '?action=get_trades&pin=' + encodeURIComponent(accessPin));
     const j = await r.json();
-    if (j.status === 'ok' && j.trades && j.trades.length) {
+    if (j.status === 'ok' && Array.isArray(j.trades)) {
+      localTrades = [];
       j.trades.forEach(t => {
         const id = (t['ID'] || '').toString();
         if (!id) return;
@@ -2515,12 +2849,7 @@ async function loadTradesFromSheets() {
           broker: t['Broker'] || '',
           balanceAfter: t['Saldo Setelah'] || ''
         };
-        const idx = localTrades.findIndex(x => x.id === id);
-        if (idx !== -1) {
-          localTrades[idx] = { ...localTrades[idx], ...mapped };
-        } else {
-          localTrades.push(mapped);
-        }
+        localTrades.push(mapped);
       });
       localStorage.setItem('tj_trades', JSON.stringify(localTrades));
       renderHistory();
